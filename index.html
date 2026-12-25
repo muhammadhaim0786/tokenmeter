@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TokenMeter — See where your AI API money actually goes</title>
+<meta name="description" content="Drop in OpenAI or Anthropic usage exports and get cost by model, day and project, plus waste flags for retry storms, oversized contexts and wrong-model usage. Runs 100% in your browser.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <span class="badge">100% in your browser · no signup · no server</span>
+    <h1>TokenMeter</h1>
+    <p class="lede">Your AI bill is a mystery until it is not. Drop in an <strong>OpenAI or Anthropic usage export</strong> and see cost by model, day and project, plus the waste your provider dashboard never flags: <strong>retry storms, oversized contexts, and premium models doing small jobs</strong>.</p>
+  </header>
+
+  <section class="card">
+    <h2>Load your usage export</h2>
+    <p class="muted">Your file is parsed in this page only. Nothing is uploaded, stored, or sent anywhere.</p>
+    <div class="drop" id="dropZone" role="button" tabindex="0" aria-label="Drop a usage export file here, or click to choose one">
+      <b>Drop a CSV / JSON / JSONL export here</b><br>or click to choose a file
+    </div>
+    <input type="file" id="fileInput" accept=".csv,.json,.jsonl,.txt" hidden>
+    <textarea id="pasteBox" placeholder="Or paste CSV, JSON, or JSONL usage rows here, then press Analyze pasted data." aria-label="Paste usage export data"></textarea>
+    <div class="btnrow">
+      <button class="primary" id="analyzePaste">Analyze pasted data</button>
+      <button id="demoBtn">Load demo data</button>
+      <button id="downloadSample">Download sample CSV</button>
+      <button id="clearBtn">Clear</button>
+    </div>
+    <p class="status" id="statusLine" role="status">No data loaded yet. Try the demo to see the full report in ten seconds.</p>
+    <div class="howto">
+      <details>
+        <summary>Where do I get an export?</summary>
+        <ol>
+          <li><b>OpenAI:</b> platform.openai.com → Settings → Usage → export, or the Usage API grouped by model and project.</li>
+          <li><b>Anthropic:</b> console.anthropic.com → Usage → Export CSV (breaks down by API key and model).</li>
+          <li><b>Gemini / others:</b> any CSV or JSON with columns for model, date, input tokens, output tokens, and optionally project, API key, and cache tokens.</li>
+          <li><b>JSONL logs:</b> one usage object per line also works. TokenMeter reads <code>model</code>, <code>timestamp</code>/<code>date</code>, <code>input_tokens</code>/<code>prompt_tokens</code>, <code>output_tokens</code>/<code>completion_tokens</code>, <code>project</code>, <code>cost_usd</code> when present.</li>
+        </ol>
+      </details>
+    </div>
+  </section>
+
+  <div id="emptyState" class="card">
+    <h2>What you get</h2>
+    <p class="muted">Load an export (or the demo) and this page fills in:</p>
+    <ul class="muted">
+      <li><b style="color:var(--text)">Total spend, tokens, requests, average per day, and a 30-day projection.</b></li>
+      <li><b style="color:var(--text)">Spend by model, by project, and by day</b>, with spikes called out.</li>
+      <li><b style="color:var(--text)">Waste flags</b> with a dollar estimate for each one: retry storms, oversized context, premium models on small jobs, zero cache hits, single-day spikes, output-heavy bills.</li>
+      <li><b style="color:var(--text)">A shareable report</b> in Markdown, copy or download, plus a per-row cost CSV.</li>
+    </ul>
+  </div>
+
+  <div id="results" style="display:none">
+    <div class="kpis">
+      <div class="kpi"><div class="label">Total spend</div><div class="value" id="kpiSpend">$0.00</div><div class="sub" id="kpiPeriod"></div></div>
+      <div class="kpi"><div class="label">Total tokens</div><div class="value" id="kpiTokens">0</div><div class="sub" id="kpiRows"></div></div>
+      <div class="kpi"><div class="label">Requests</div><div class="value" id="kpiRequests">0</div><div class="sub">across all loaded rows</div></div>
+      <div class="kpi"><div class="label">Average / day</div><div class="value" id="kpiAvgDay">$0.00</div><div class="sub">mean daily spend</div></div>
+      <div class="kpi"><div class="label">Projected 30 days</div><div class="value" id="kpiProjected">$0.00</div><div class="sub">at the current daily rate</div></div>
+    </div>
+
+    <section class="card">
+      <h2>Monthly budget</h2>
+      <div class="fieldrow">
+        <label for="budgetInput">Budget (USD / month)</label>
+        <input type="number" id="budgetInput" min="0" step="1" placeholder="e.g. 100" aria-label="Monthly budget in USD">
+      </div>
+      <div id="budgetWrap" style="display:none">
+        <div class="budgetbar"><div class="bar-fill" id="budgetBar"></div></div>
+        <p class="muted" id="budgetText"></p>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Spend by day</h2>
+      <p class="muted">Red bars are days costing more than 2.5x the median day.</p>
+      <canvas id="dailyChart" height="220" aria-label="Bar chart of daily spend"></canvas>
+    </section>
+
+    <section class="card">
+      <h2>Waste flags</h2>
+      <p class="muted" id="flagSummary"></p>
+      <div id="flagsList"></div>
+    </section>
+
+    <section class="card">
+      <h2>Spend by model</h2>
+      <div id="modelTable"></div>
+    </section>
+
+    <section class="card">
+      <h2>Spend by project</h2>
+      <div id="projectTable"></div>
+    </section>
+
+    <section class="card">
+      <h2>Shareable report</h2>
+      <p class="muted">A Markdown summary of the totals, breakdowns, and waste flags. Paste it into a PR, a doc, or a message to your team.</p>
+      <textarea id="reportOut" readonly aria-label="Generated cost report in Markdown"></textarea>
+      <div class="btnrow">
+        <button class="primary" id="copyReport">Copy report</button>
+        <button id="downloadReport">Download report (.md)</button>
+        <button id="downloadCsv">Download per-row costs (.csv)</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <h2>Price table</h2>
+      <p class="muted">Editable defaults per 1M tokens, USD, as of Dec 2026. If a model is missing or a rate changed, edit it here and the whole report reprices instantly. Cache reads are billed at 10% of input for Anthropic models and 50% for OpenAI models; cache writes at 125%.</p>
+      <div id="priceTable"></div>
+      <div class="btnrow"><button id="resetPrices">Reset prices to defaults</button></div>
+    </section>
+  </div>
+
+  <footer>
+    TokenMeter runs entirely in your browser. Exports never leave your machine. MIT licensed, built by <a href="https://github.com/muhammadhaim0786">Muhammad Haim</a>. Prices are defaults, verify them against your provider pricing page before quoting the numbers.
+  </footer>
+</div>
+<script src="core.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
